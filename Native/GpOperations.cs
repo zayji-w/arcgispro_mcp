@@ -40,6 +40,7 @@ internal sealed class GpOperations
 
     private sealed class PreflightResult
     {
+        public NormalizedGp? ResolvedGrid {get;set;}
         public SpatialReference? OutputCrs {get;set;}
         public Dictionary<string,object> Checks {get;set;}=new(StringComparer.Ordinal);
     }
@@ -47,6 +48,8 @@ internal sealed class GpOperations
     private static PreflightResult Preflight(GpTool tool,NormalizedGp normalized,string projectId,string mapId)
     {
         var result=new PreflightResult();
+        if (tool.Name is "management.CreateFishnet" or "sa.KernelDensity")
+            MapOperations.Resolve(projectId, mapId);
         foreach(var parameter in tool.Params.Values.OrderBy(p=>p.Name,StringComparer.Ordinal))
         {
             if(!normalized.Values.TryGetValue(parameter.Name,out var value))continue;
@@ -66,6 +69,9 @@ internal sealed class GpOperations
                 if(parameter.Geometry is {Length:>0} allowed&&!allowed.Contains(type.ToString(),StringComparer.OrdinalIgnoreCase))
                     throw new BridgeException("INVALID_GEOMETRY",$"{parameter.Name} geometry {type} is not supported by {tool.Name}");
                 if(sr.IsUnknown)throw new BridgeException("UNKNOWN_CRS","Input spatial reference is unknown: "+path);
+                if (tool.Name == "sa.KernelDensity" && parameter.Name == "input_path" &&
+                    type == GeometryType.Polyline && normalized.Values["method"].GetString() == "GEODESIC")
+                    throw new BridgeException("INVALID_ARGUMENT", "Line density requires PLANAR and projected input");
                 geometry.Add(type.ToString());crsList.Add(sr);
                 if(fields.Count==0)fields=DatasetOperations.Fields(path);
             }
@@ -83,6 +89,15 @@ internal sealed class GpOperations
                 foreach(var name in names)
                     if(!fields.ContainsKey(name))throw new BridgeException("FIELD_NOT_FOUND","Field not found in "+paths[0]+": "+name);
             }
+            foreach (var weight in tool.Params.Values.Where(p => p.Type == "weight_field" && p.DatasetParam == parameter.Name))
+            {
+                var name = normalized.Values[weight.Name].GetString()!;
+                if (name == "NONE") continue;
+                if (!fields.TryGetValue(name, out var type))
+                    throw new BridgeException("FIELD_NOT_FOUND", "Population field not found: " + name);
+                if (type is not ("SmallInteger" or "Integer" or "BigInteger" or "Single" or "Double" or "OID"))
+                    throw new BridgeException("INVALID_ARGUMENT", "Population field must be numeric: " + name);
+            }
             if(normalized.Values.TryGetValue("statistics_fields",out var statistics)&&statistics.ValueKind==JsonValueKind.String)
                 foreach(var token in statistics.GetString()!.Split(';',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries))
                 {
@@ -96,6 +111,39 @@ internal sealed class GpOperations
         {
             var first=crsValue.ValueKind==JsonValueKind.Array?crsValue.EnumerateArray().First().GetString()!:crsValue.GetString()!;
             result.OutputCrs=DatasetOperations.GeometryInfo(first).Sr;
+        }
+        if (tool.Name == "management.CreateFishnet")
+        {
+            if (normalized.Values.TryGetValue("template_path", out var template))
+            {
+                var bounds = DatasetOperations.WithFeatureClass(template.GetString()!, fc =>
+                {
+                    var e = fc.GetExtent();
+                    if (e is null || e.IsEmpty) throw new BridgeException("INVALID_ARGUMENT", "Empty template extent");
+                    return new RasterBounds(e.XMin, e.YMin, e.XMax, e.YMax);
+                });
+                result.ResolvedGrid = GpCatalog.WithTemplateBounds(normalized, bounds);
+                result.Checks["extent"] = bounds.Summary();
+            }
+            else
+            {
+                var wkid = normalized.Values["wkid"].GetInt32();
+                try { result.OutputCrs = SpatialReferenceBuilder.CreateSpatialReference(wkid); }
+                catch (Exception ex) when (ex is ArgumentException or ArcGIS.Core.Geometry.Exceptions.GeometryException)
+                {
+                    throw new BridgeException("INVALID_ARGUMENT", "Unknown fishnet WKID: " + wkid);
+                }
+                if (result.OutputCrs.IsUnknown || !(result.OutputCrs.IsProjected || result.OutputCrs.IsGeographic))
+                    throw new BridgeException("INVALID_ARGUMENT", "Supply a projected or geographic WKID");
+            }
+        }
+        if (tool.Name == "sa.KernelDensity")
+        {
+            if (!result.OutputCrs!.IsProjected && normalized.Values["method"].GetString() == "PLANAR")
+                throw new BridgeException("INVALID_ARGUMENT", "Use GEODESIC for geographic data or first project the input");
+            if (normalized.Values.TryGetValue("barrier_path", out var barrier) &&
+                !DatasetOperations.GeometryInfo(barrier.GetString()!).Sr.IsEqual(result.OutputCrs))
+                throw new BridgeException("INVALID_ARGUMENT", "Project barriers to the input CRS first");
         }
         return result;
     }
@@ -151,6 +199,8 @@ internal sealed class GpOperations
     private async Task<JobOutcome> Execute(string id,string projectId,string mapId,GpTool tool,NormalizedGp normalized,PreflightResult preflight,CancellationToken ct,Action<string,int?> message)
     {
         ct.ThrowIfCancellationRequested();
+        if (tool.OutputKind == "raster")
+            return await ExecuteRaster(id, projectId, mapId, tool, normalized, preflight, ct, message);
         var needsOutput=tool.OutputKind is "feature_class" or "table" or "feature_classes";
         string? folder=null,outputPath=null,gdbPath=null;
         if(needsOutput)
@@ -163,7 +213,7 @@ internal sealed class GpOperations
             ct.ThrowIfCancellationRequested();
         }
         // Layer and spatial-reference GP values must be created on the MCT.
-        var values=await QueuedTask.Run(()=>BuildValues(tool,normalized,projectId,mapId,outputPath,gdbPath));
+        var values=await QueuedTask.Run(()=>BuildValues(tool,preflight.ResolvedGrid??normalized,projectId,mapId,outputPath,gdbPath));
         var environment=Geoprocessing.MakeEnvironmentArray(overwriteoutput:false,outputCoordinateSystem:preflight.OutputCrs,extent:"MAXOF",mask:"");
         message("Running "+tool.Name+" on full datasets",null);
         IGPResult gp;
@@ -186,6 +236,31 @@ internal sealed class GpOperations
             {
                 var description=await DescribeOutput(outputPath!);
                 var count=CountOf(description);
+                if (tool.Name == "management.CreateFishnet")
+                {
+                    var p = normalized.Values;
+                    var expected = (long)p["number_rows"].GetInt32() * p["number_columns"].GetInt32();
+                    bool polygon = p["geometry_type"].GetString() == "POLYGON";
+                    if (count == 0 || (polygon && expected > 0 && count != expected))
+                        throw new BridgeException("OUTPUT_VALIDATION_FAILED", "Unexpected fishnet feature count");
+                    if (p["labels"].GetString() == "LABELS")
+                    {
+                        var labelPath = outputPath + "_label";
+                        var labels = await DescribeOutput(labelPath);
+                        var labelCount = CountOf(labels);
+                        if (labelCount == 0 || (polygon && labelCount != count) || (expected > 0 && labelCount != expected))
+                            throw new BridgeException("OUTPUT_VALIDATION_FAILED", "Unexpected fishnet label count");
+                        outputs = [new { path = outputPath, count, description },
+                                   new { path = labelPath, count = labelCount, description = labels }];
+                        var grid = await Bind(projectId, mapId, outputPath!, normalized.OutputName, ct);
+                        var points = await Bind(projectId, mapId, labelPath, Path.GetFileName(labelPath), ct);
+                        string status = grid.Status == points.Status ? grid.Status : "partially_attached";
+                        binding = Binding((status, [..grid.LayerIds, ..points.LayerIds], grid.Error ?? points.Error), mapId);
+                        if (status != "attached") warnings.Add("MAP_NOT_ATTACHED");
+                        validation = new { status = "passed", checks = new { count, label_count = labelCount } };
+                        break;
+                    }
+                }
                 outputs=[new{path=outputPath,count,description}];
                 if(count==0)warnings.Add("EMPTY_RESULT");
                 var bound=await Bind(projectId,mapId,outputPath!,normalized.OutputName??tool.DefaultName,ct);
@@ -239,6 +314,37 @@ internal sealed class GpOperations
         if(folder is not null)
             File.WriteAllText(Path.Combine(folder,"validation.json"),JsonSerializer.Serialize(new{job_id=id,tool=tool.Name,parameters=normalized.Values,output_path=outputPath,gdb=gdbPath,preflight=preflight.Checks,outputs,validation,map_binding=binding,warnings,messages}));
         return new JobOutcome(outputs,validation,binding,warnings.ToArray());
+    }
+
+    private async Task<JobOutcome> ExecuteRaster(string id, string projectId, string mapId, GpTool tool,
+        NormalizedGp normalized, PreflightResult preflight, CancellationToken ct, Action<string,int?> message)
+    {
+        var folder = PathPolicy.OutputFolder(config.output_root, id);
+        var name = normalized.OutputName!;
+        var output = Path.Combine(folder, name + ".tif");
+        var values = await QueuedTask.Run(() => BuildValues(tool, normalized, projectId, mapId, output, null));
+        var environment = Geoprocessing.MakeEnvironmentArray(overwriteoutput: false,
+            outputCoordinateSystem: preflight.OutputCrs, mask: "", snapRaster: "", scratchWorkspace: folder);
+        await RasterOperations.Run(tool.Name, values, environment, ct, message);
+        var outcome = await QueuedTask.Run(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            var raster = RasterOperations.ReadGrid(output);
+            if (!raster.Crs.IsEqual(preflight.OutputCrs) || raster.Bands.Length != 1 ||
+                !RasterSpec.SameSize(raster.XSize, raster.YSize) ||
+                (normalized.Values.TryGetValue("cell_size", out var size) && !RasterSpec.SameSize(raster.XSize, size.GetDouble())))
+                throw new BridgeException("OUTPUT_VALIDATION_FAILED", "Unexpected density raster CRS, bands or cell size");
+            var validation = new { status = "verified", scope = "raster_metadata", method = normalized.Values["method"],
+                area_unit_scale_factor = normalized.Values["area_unit_scale_factor"], out_cell_values = normalized.Values["out_cell_values"] };
+            return RasterOperations.AttachResult(raster, validation, projectId, mapId, name, true, ct);
+        });
+        File.WriteAllText(Path.Combine(folder, "validation.json"), JsonSerializer.Serialize(new
+        {
+            job_id = id, tool = tool.Name, parameters = normalized.Values, output_path = output,
+            preflight = preflight.Checks, outputs = outcome.Outputs, validation = outcome.Validation,
+            map_binding = outcome.MapBinding, warnings = outcome.Warnings
+        }));
+        return outcome;
     }
 
     private static object Binding((string Status,string[] LayerIds,string? Error) bound,string mapId)=>new{status=bound.Status,map_id=mapId,layer_ids=bound.LayerIds,error=bound.Error};

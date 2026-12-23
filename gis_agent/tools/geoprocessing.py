@@ -88,3 +88,38 @@ def register(mcp, bridge):
     def pro_statistics(project_id: str, map_id: str, input_path: str, statistics_fields: str, idempotency_key: str, case_field: list[str] | None=None, output_name: str | None=None) -> dict:
         """Compute summary statistics (e.g. 'test_id SUM') into a new table."""
         return run_gp(bridge, project_id, map_id, 'analysis.Statistics', clean(dict(input_path=input_path, statistics_fields=statistics_fields, case_field=case_field, output_name=output_name)), idempotency_key)
+
+    @mcp.tool(annotations=WRITE)
+    def pro_create_fishnet(
+        project_id: str, map_id: str, idempotency_key: str,
+        template_path: str | None = None, wkid: int | None = None,
+        origin_coord: list[float] | None = None, y_axis_coord: list[float] | None = None,
+        corner_coord: list[float] | None = None, cell_width: float = 0, cell_height: float = 0,
+        number_rows: int = 0, number_columns: int = 0, labels: str = 'NO_LABELS',
+        geometry_type: str = 'POLYGON', output_name: str | None = None,
+    ) -> dict:
+        """Create a POLYGON or POLYLINE fishnet. Use a feature template_path or wkid + origin_coord [x,y]
+        and corner_coord [x,y]. Specify cell width/height in CRS units or rows/columns. Without a corner
+        supply both sizes and counts. Optional y_axis_coord rotates explicit grids. LABELS adds center points."""
+        return run_gp(bridge, project_id, map_id, 'management.CreateFishnet', clean(dict(
+            template_path=template_path, wkid=wkid, origin_coord=origin_coord,
+            y_axis_coord=y_axis_coord, corner_coord=corner_coord, cell_width=cell_width,
+            cell_height=cell_height, number_rows=number_rows, number_columns=number_columns,
+            labels=labels, geometry_type=geometry_type, output_name=output_name)), idempotency_key)
+
+    @mcp.tool(annotations=WRITE)
+    def pro_kernel_density(
+        project_id: str, map_id: str, input_path: str, idempotency_key: str,
+        population_field: str = 'NONE', cell_size: float | None = None,
+        search_radius: float | None = None, area_unit_scale_factor: str = 'SQUARE_KILOMETERS',
+        out_cell_values: str = 'DENSITIES', method: str = 'PLANAR',
+        barrier_path: str | None = None, output_name: str | None = None,
+    ) -> dict:
+        """Estimate point or line kernel density in a new TIFF (Spatial Analyst). NONE means unit weights.
+        Use projected data for PLANAR. GEODESIC supports point data only. Cell size is in input CRS units.
+        Optional numeric population field, radius, polyline/polygon barrier and EXPECTED_COUNTS."""
+        return run_gp(bridge, project_id, map_id, 'sa.KernelDensity', clean(dict(
+            input_path=input_path, population_field=population_field, cell_size=cell_size,
+            search_radius=search_radius, area_unit_scale_factor=area_unit_scale_factor,
+            out_cell_values=out_cell_values, method=method, barrier_path=barrier_path,
+            output_name=output_name)), idempotency_key)

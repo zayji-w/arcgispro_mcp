@@ -63,7 +63,7 @@ internal sealed record NormalizedGp(Dictionary<string, JsonElement> Values, stri
 
 internal sealed class GpCatalog
 {
-    private static readonly Regex OutputNamePattern = new("^[A-Za-z][A-Za-z0-9_]{0,63}$", RegexOptions.CultureInvariant);
+    private static readonly Regex OutputNamePattern = new(@"^[A-Za-z][A-Za-z0-9_]{0,63}\z", RegexOptions.CultureInvariant);
     private static readonly Regex FieldNamePattern = new("^[A-Za-z_][A-Za-z0-9_]{0,63}$", RegexOptions.CultureInvariant);
     private static readonly Regex StatisticsPattern = new(
         @"^[A-Za-z_][A-Za-z0-9_]{0,63}\s+(SUM|MEAN|MIN|MAX|COUNT|STD|VAR|RANGE|FIRST|LAST|MEDIAN|MODE)(;[A-Za-z_][A-Za-z0-9_]{0,63}\s+(SUM|MEAN|MIN|MAX|COUNT|STD|VAR|RANGE|FIRST|LAST|MEDIAN|MODE)){0,15}$",
@@ -108,7 +108,7 @@ internal sealed class GpCatalog
     private static GpTool ParseTool(string name, JsonElement element)
     {
         if (element.ValueKind != JsonValueKind.Object) throw Invalid("Tool entry must be an object: " + name);
-        if (!Regex.IsMatch(name, @"^(analysis|management|conversion|dataManagement)\.[A-Za-z][A-Za-z0-9_]{0,63}$", RegexOptions.CultureInvariant))
+        if (name != "sa.KernelDensity" && !Regex.IsMatch(name, @"^(analysis|management|conversion|dataManagement)\.[A-Za-z][A-Za-z0-9_]{0,63}$", RegexOptions.CultureInvariant))
             throw Invalid("Unsupported GP tool name: " + name);
         var risk = Text(element, "risk");
         if (risk is not ("write_new_output" or "read_only")) throw Invalid("Invalid risk for " + name);
@@ -119,7 +119,7 @@ internal sealed class GpCatalog
         {
             var spec = property.Value;
             var type = Text(spec, "type");
-            if (type is not ("dataset" or "dataset_list" or "number" or "integer" or "boolean" or "enum" or "string" or "statistics_fields" or "field" or "field_list" or "distance" or "unit" or "output_name" or "map_layer" or "wkid"))
+            if (type is not ("dataset" or "dataset_list" or "number" or "integer" or "boolean" or "enum" or "string" or "statistics_fields" or "field" or "field_list" or "distance" or "unit" or "output_name" or "map_layer" or "wkid" or "xy" or "weight_field"))
                 throw Invalid("Unsupported parameter type for " + name + "." + property.Name + ": " + type);
             var required = spec.TryGetProperty("required", out var req) && req.GetBoolean();
             JsonElement? defaultValue = spec.TryGetProperty("default", out var def) && def.ValueKind != JsonValueKind.Null ? def.Clone() : null;
@@ -172,7 +172,7 @@ internal sealed class GpCatalog
         }
         var output = element.GetProperty("output");
         var kind = Text(output, "kind");
-        if (kind is not ("feature_class" or "table" or "feature_classes" or "selection" or "none")) throw Invalid("Unsupported output kind for " + name);
+        if (kind is not ("feature_class" or "table" or "raster" or "feature_classes" or "selection" or "none")) throw Invalid("Unsupported output kind for " + name);
         return new GpTool
         {
             Name = name,
@@ -196,7 +196,7 @@ internal sealed class GpCatalog
         {
             var generatedOutput = tool.Arguments.Count(a => a.GeneratedOutput);
             var generatedGdb = tool.Arguments.Count(a => a.GeneratedGdb);
-            if (tool.OutputKind is "feature_class" or "table")
+            if (tool.OutputKind is "feature_class" or "table" or "raster")
             {
                 if (generatedOutput != 1 || generatedGdb != 0) throw Invalid("Tool must declare one generated output: " + tool.Name);
                 if (string.IsNullOrEmpty(tool.OutputNameParam) || !tool.Params.ContainsKey(tool.OutputNameParam) || tool.Params[tool.OutputNameParam].Type != "output_name")
@@ -234,7 +234,7 @@ internal sealed class GpCatalog
         "boolean" => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
         "number" or "distance" => value.ValueKind == JsonValueKind.Number && InRange(parameter, value.GetDouble()),
         "integer" or "wkid" => value.ValueKind == JsonValueKind.Number && InRange(parameter, value.GetDouble()),
-        "string" or "statistics_fields" or "output_name" or "field" => value.ValueKind == JsonValueKind.String,
+        "string" or "statistics_fields" or "output_name" or "field" or "weight_field" => value.ValueKind == JsonValueKind.String,
         _ => true
     };
 
@@ -269,14 +269,69 @@ internal sealed class GpCatalog
             if (required) throw new BridgeException("INVALID_ARGUMENT", "Missing required parameter: " + parameter.Name);
         }
         string? outputName = null;
-        if (tool.OutputKind is "feature_class" or "table")
+        if (tool.OutputKind is "feature_class" or "table" or "raster")
         {
             outputName = normalized.TryGetValue(tool.OutputNameParam!, out var nameElement) ? nameElement.GetString() : tool.DefaultName;
             outputName ??= tool.DefaultName;
             if (!OutputNamePattern.IsMatch(outputName)) throw new BridgeException("INVALID_ARGUMENT", "Invalid output_name");
             normalized[tool.OutputNameParam!] = JsonSerializer.SerializeToElement(outputName);
         }
+        if (tool.Name == "management.CreateFishnet") ValidateFishnet(normalized);
+        if (tool.Name == "sa.KernelDensity")
+            foreach (var key in new[] { "cell_size", "search_radius" })
+                if (normalized.TryGetValue(key, out var size) && size.GetDouble() <= 0)
+                    throw InvalidArgument(tool.Params[key], "must be positive or omitted");
         return new NormalizedGp(normalized, outputName);
+    }
+
+    // For each axis ArcGIS can infer exactly one value when the opposite corner is known.
+    private static void ValidateFishnet(Dictionary<string, JsonElement> p)
+    {
+        var template = p.ContainsKey("template_path");
+        var corner = p.ContainsKey("corner_coord");
+        if (template && (corner || p.ContainsKey("wkid") || p.ContainsKey("origin_coord") || p.ContainsKey("y_axis_coord")))
+            throw new BridgeException("INVALID_ARGUMENT", "Use either template_path or explicit coordinates and wkid");
+        if (!template && (!p.ContainsKey("wkid") || !p.ContainsKey("origin_coord")))
+            throw new BridgeException("INVALID_ARGUMENT", "Without template_path supply origin_coord and wkid");
+
+        foreach (var (size, count) in new[] { ("cell_width", "number_columns"), ("cell_height", "number_rows") })
+        {
+            bool sized = p[size].GetDouble() > 0, counted = p[count].GetInt32() > 0;
+            if (template || corner)
+            {
+                if (sized == counted)
+                    throw new BridgeException("INVALID_ARGUMENT", $"With an extent specify exactly one of {size} and {count}");
+            }
+            else if (!sized || !counted)
+                throw new BridgeException("INVALID_ARGUMENT", "Without an extent supply both cell dimensions and both counts");
+        }
+        if (template) return;
+        var origin = p["origin_coord"];
+        double x = origin[0].GetDouble(), y = origin[1].GetDouble();
+        if (!p.TryGetValue("y_axis_coord", out var axis))
+            p["y_axis_coord"] = axis = JsonSerializer.SerializeToElement(new[] { x, y + 1 });
+        double dx = axis[0].GetDouble() - x, dy = axis[1].GetDouble() - y;
+        if (!double.IsFinite(dx) || !double.IsFinite(dy) || (dx == 0 && dy == 0))
+            throw new BridgeException("INVALID_ARGUMENT", "Y-axis direction must differ from the origin");
+        if (corner)
+        {
+            double u = p["corner_coord"][0].GetDouble() - x, v = p["corner_coord"][1].GetDouble() - y;
+            if (!(u * dy - v * dx > 0 && u * dx + v * dy > 0))
+                throw new BridgeException("INVALID_ARGUMENT", "Opposite corner must be above and right of the origin in grid axes");
+        }
+    }
+
+    public static NormalizedGp WithTemplateBounds(NormalizedGp request, RasterBounds bounds)
+    {
+        if (!bounds.HasArea) throw new BridgeException("INVALID_ARGUMENT", "Template extent must have positive width and height");
+        // Snapshot the extent on the MCT. Do not mutate the request used for idempotency.
+        var p = new Dictionary<string, JsonElement>(request.Values)
+        {
+            ["origin_coord"] = JsonSerializer.SerializeToElement(new[] { bounds.XMin, bounds.YMin }),
+            ["y_axis_coord"] = JsonSerializer.SerializeToElement(new[] { bounds.XMin, bounds.YMax }),
+            ["corner_coord"] = JsonSerializer.SerializeToElement(new[] { bounds.XMax, bounds.YMax })
+        };
+        return request with { Values = p };
     }
 
     private static bool RequiredByCondition(GpParam parameter, GpTool tool, Dictionary<string, JsonElement> normalized)
@@ -303,6 +358,18 @@ internal sealed class GpCatalog
                 CheckItemCount(parameter, paths.Length);
                 return JsonSerializer.SerializeToElement(paths);
             }
+            case "xy":
+                if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() != 2 ||
+                    !value.EnumerateArray().All(v => v.ValueKind == JsonValueKind.Number && double.IsFinite(v.GetDouble())))
+                    throw InvalidArgument(parameter, "must be a finite [x, y] pair");
+                return value.Clone();
+            case "weight_field":
+            {
+                var name = RequireString(parameter, value);
+                if (!Regex.IsMatch(name, @"\A[\p{L}_][\p{L}\p{Nd}_]{0,63}\z", RegexOptions.CultureInvariant))
+                    throw InvalidArgument(parameter, "must be NONE or a field name");
+                return JsonSerializer.SerializeToElement(name.Equals("NONE", StringComparison.OrdinalIgnoreCase) ? "NONE" : name);
+            }
             case "field":
                 return JsonSerializer.SerializeToElement(RequireField(parameter, value));
             case "field_list":
@@ -316,7 +383,7 @@ internal sealed class GpCatalog
             {
                 if (value.ValueKind != JsonValueKind.Number) throw InvalidArgument(parameter, "must be a number");
                 var number = value.GetDouble();
-                if (!InRange(parameter, number)) throw InvalidArgument(parameter, "is out of range");
+                if (!double.IsFinite(number) || !InRange(parameter, number)) throw InvalidArgument(parameter, "is out of range");
                 return JsonSerializer.SerializeToElement(number);
             }
             case "integer":
@@ -460,7 +527,8 @@ internal sealed class GpCatalog
 
     private static GpValue ParameterValue(GpParam parameter, JsonElement value) => parameter.Type switch
     {
-        "dataset" or "string" or "enum" or "statistics_fields" or "output_name" or "unit" or "field" => new GpValue(GpValueKind.Text, value.GetString()),
+        "dataset" or "string" or "enum" or "statistics_fields" or "output_name" or "unit" or "field" or "weight_field" => new GpValue(GpValueKind.Text, value.GetString()),
+        "xy" => new GpValue(GpValueKind.Text, string.Join(" ", value.EnumerateArray().Select(v => RasterSpec.GpNumber(v.GetDouble())))),
         "dataset_list" or "field_list" => new GpValue(GpValueKind.Text, string.Join(";", value.EnumerateArray().Select(item => item.GetString()))),
         "number" or "distance" => new GpValue(GpValueKind.Number, value.GetDouble()),
         "integer" => new GpValue(GpValueKind.Integer, value.GetInt32()),

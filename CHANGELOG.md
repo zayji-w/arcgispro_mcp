@@ -1,3 +1,9 @@
+# MCP 0.7.6 / SafeBridge 0.6.8 — 2026-12-22
+
+- 新增 pro_create_fishnet 和 pro_kernel_density，支持通过 pro_run_gp 提交同样的任务。
+- 渔网支持要素模板、显式坐标、旋转、中心点及线面输出。核密度支持权重、搜索半径、障碍要素及栅格读回。
+- 原生插件与目录需要一起升级。Windows 包提供复用现有 Python 环境的 Upgrade.cmd。
+
 # MCP 0.7.5 / SafeBridge 0.6.7 — 2026-11-20
 
 - 安装程序检测 ArcGIS Pro，为新运行目录生成匹配的配置，并可从空白 Codex 配置注册。

@@ -4,7 +4,7 @@
 
 ## 从发布包安装
 
-下载 GitHub Releases 中的 `acrgispro_mcp-0.7.5-windows.zip`。可将其中 `acrgispro_mcp.esriAddinX` 的哈希与包内的 `SHA256SUMS.txt` 对照。
+解压 `arcgispro_mcp-0.7.6-windows.zip`。已有 0.7.5 且使用 Codex 的用户可关闭 Pro 后运行包内 Upgrade.cmd 完成离线升级。运行结果会显示部署备份路径，请保留解压目录以便回退。可将其中 `acrgispro_mcp.esriAddinX` 的哈希与包内的 `SHA256SUMS.txt` 对照。
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\acrgispro_mcp.esriAddinX

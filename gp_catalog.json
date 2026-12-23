@@ -6,6 +6,58 @@
     "default_attach": true
   },
   "tools": {
+    "management.CreateFishnet": {
+      "label": "创建渔网 Create Fishnet",
+      "category": "sampling",
+      "risk": "write_new_output",
+      "parameter_order": ["out_feature_class", "origin_coord", "y_axis_coord", "cell_width", "cell_height", "number_rows", "number_columns", "corner_coord", "labels", "template", "geometry_type"],
+      "params": {
+        "template_path": {"type": "dataset", "geometry": ["Point", "Multipoint", "Polyline", "Polygon"]},
+        "wkid": {"type": "wkid", "min": 1, "max": 999999},
+        "origin_coord": {"type": "xy"},
+        "y_axis_coord": {"type": "xy"},
+        "corner_coord": {"type": "xy"},
+        "cell_width": {"type": "number", "min": 0, "default": 0},
+        "cell_height": {"type": "number", "min": 0, "default": 0},
+        "number_rows": {"type": "integer", "min": 0, "default": 0},
+        "number_columns": {"type": "integer", "min": 0, "default": 0},
+        "labels": {"type": "enum", "values": ["NO_LABELS", "LABELS"], "default": "NO_LABELS"},
+        "geometry_type": {"type": "enum", "values": ["POLYGON", "POLYLINE"], "default": "POLYGON"},
+        "output_name": {"type": "output_name", "default": "fishnet"}
+      },
+      "arguments": [
+        {"generated_output": true}, {"param": "origin_coord"}, {"param": "y_axis_coord"},
+        {"param": "cell_width"}, {"param": "cell_height"}, {"param": "number_rows"},
+        {"param": "number_columns"}, {"param": "corner_coord"}, {"param": "labels"},
+        {"literal": null}, {"param": "geometry_type"}
+      ],
+      "output": {"kind": "feature_class", "name_param": "output_name", "default_name": "fishnet"},
+      "environment": {"output_crs_from": "template_path"}
+    },
+    "sa.KernelDensity": {
+      "label": "核密度 Kernel Density (Spatial Analyst)",
+      "category": "density",
+      "risk": "write_new_output",
+      "parameter_order": ["in_features", "population_field", "out_raster", "cell_size", "search_radius", "area_unit_scale_factor", "out_cell_values", "method", "in_barriers"],
+      "params": {
+        "input_path": {"type": "dataset", "required": true, "geometry": ["Point", "Multipoint", "Polyline"]},
+        "population_field": {"type": "weight_field", "dataset_param": "input_path", "default": "NONE"},
+        "cell_size": {"type": "number", "min": 0},
+        "search_radius": {"type": "number", "min": 0},
+        "area_unit_scale_factor": {"type": "enum", "values": ["SQUARE_MAP_UNITS", "SQUARE_MILES", "SQUARE_KILOMETERS", "ACRES", "HECTARES", "SQUARE_YARDS", "SQUARE_FEET", "SQUARE_INCHES", "SQUARE_METERS", "SQUARE_CENTIMETERS", "SQUARE_MILLIMETERS"], "default": "SQUARE_KILOMETERS"},
+        "out_cell_values": {"type": "enum", "values": ["DENSITIES", "EXPECTED_COUNTS"], "default": "DENSITIES"},
+        "method": {"type": "enum", "values": ["PLANAR", "GEODESIC"], "default": "PLANAR"},
+        "barrier_path": {"type": "dataset", "geometry": ["Polyline", "Polygon"]},
+        "output_name": {"type": "output_name", "default": "kernel_density"}
+      },
+      "arguments": [
+        {"param": "input_path"}, {"param": "population_field"}, {"generated_output": true},
+        {"param": "cell_size"}, {"param": "search_radius"}, {"param": "area_unit_scale_factor"},
+        {"param": "out_cell_values"}, {"param": "method"}, {"param": "barrier_path"}
+      ],
+      "output": {"kind": "raster", "name_param": "output_name", "default_name": "kernel_density"},
+      "environment": {"output_crs_from": "input_path"}
+    },
     "analysis.Clip": {
       "label": "裁剪 Clip",
       "category": "overlay",

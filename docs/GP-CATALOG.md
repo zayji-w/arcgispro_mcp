@@ -1,6 +1,6 @@
 # GP 目录 v2 参考与扩展指南
 
-`gp_catalog.json` 是地理处理能力的唯一事实源。原生端 `GpOperations` 不含任何工具名分支：新增一个可执行工具 = 在 `tools` 下增加一个条目；Python 端可选再加一个类型化封装（不必要，`pro_run_gp` 已能执行目录内任意工具）。
+`gp_catalog.json` 是地理处理能力的唯一事实源。普通工具按目录装配参数。渔网范围、核密度权重及输出校验由原生端补充处理。所有目录工具均可通过 pro_run_gp 提交。
 
 ## 1. 顶层结构
 
@@ -13,7 +13,7 @@
 ```
 
 - `catalog_version` 必须为 `2`；原生端启动时校验失败会以 `CAPABILITY_UNAVAILABLE` 安全停用 GP。
-- 工具名必须匹配 `^(analysis|management|conversion|dataManagement)\.[A-Za-z][A-Za-z0-9_]{0,63}$`，并且必须等于 ArcGIS Pro `Geoprocessing.ExecuteToolAsync` 可识别的工具名（如 `analysis.Buffer`）。
+- 除单独允许的 sa.KernelDensity 外，工具名必须匹配 `^(analysis|management|conversion|dataManagement)\.[A-Za-z][A-Za-z0-9_]{0,63}$`，并且必须等于 ArcGIS Pro `Geoprocessing.ExecuteToolAsync` 可识别的工具名（如 `analysis.Buffer`）。
 
 提交任务时传入 `project_id` 和 `map_id`。目录输出绑定前，会复核提交时的工程和地图。如果工程已切换或目标地图已失效，已写出的结果仍可在任务输出目录读取。用 `pro_job_status` 查看 `map_binding` 和警告。
 
@@ -49,6 +49,7 @@
 | 值 | 含义 | 校验与绑定 |
 |---|---|---|
 | `feature_class` | 单要素类输出 | 描述 + 计数 + 加到目标地图 |
+| raster | 独立 TIFF | 验证坐标系、像元大小、波段数后加入目标地图 |
 | `table` | 单表输出 | 描述 + 计数，不绑图层 |
 | `feature_classes` | 输出是一个新建 GDB，内含多个要素类 | 枚举 GDB 内全部要素类，逐个描述并绑定 |
 | `selection` | 选择类工具，无数据输出 | 返回 `{layer_id, selected_count, name}` |
@@ -72,6 +73,8 @@
 | `field` | 字符串 | 字段名正则；提交时校验字段在数据集中存在 | 字段名 |
 | `field_list` | 数组或 `;` 字符串 | 同上逐个校验 | `;` 拼接 |
 | `output_name` | 字符串 | `^[A-Za-z][A-Za-z0-9_]{0,63}$` | 输出名 |
+| xy | [x, y] | 两个有限数 | 以空格分隔的坐标 |
+| weight_field | NONE 或数值字段名 | 校验字段存在性和类型 | 字符串 |
 | `map_layer` | 字符串 `layer_id` | 在目标地图中解析为 FeatureLayer | Layer 对象（MCT 创建） |
 
 公共字段：
@@ -119,7 +122,7 @@ dotnet run --project tests\Native.CoreChecks\Native.CoreChecks.csproj -c Release
 
 > 不允许登记会原地修改/删除输入或执行任意代码的工具；如果确实需要，先在 `management.CopyFeatures` 生成的副本上操作，或走后续版本的显式确认策略。
 
-## 6. 当前目录清单（27）
+## 6. 当前目录清单（29）
 
 | 工具 | 输出 | 关键参数 |
 |---|---|---|
@@ -148,3 +151,42 @@ dotnet run --project tests\Native.CoreChecks\Native.CoreChecks.csproj -c Release
 | `analysis.Statistics` | 表 | `statistics_fields`,`case_field` |
 | `management.SelectLayerByAttribute` | 选择 | `layer_id`,`where_clause`,`selection_type`,`invert_where_clause` |
 | `management.SelectLayerByLocation` | 选择 | `layer_id`,`select_features_path`,`overlap_type`,`search_distance`,`selection_type` |
+| `management.CreateFishnet` | 渔网要素和可选中心点 | `template_path` 或 `wkid` 与坐标，网格大小或行列数 |
+| `sa.KernelDensity` | 单波段 TIFF | `input_path`, `population_field`, `cell_size`, `search_radius`, `method` |
+
+## 7. 创建渔网与核密度
+
+两个工具都需要 `project_id`、`map_id` 和唯一的 `idempotency_key`。下例只展示业务参数。直接调用封装时将它们与三个公共参数并列。调用 `pro_run_gp` 时将它们放入 `parameters`，并将 `tool` 设为对应的目录名。使用 `pro_job_status` 读取结果和地图加载状态。原数据保持不变。
+
+### pro_create_fishnet（management.CreateFishnet）
+
+按模板要素的外包矩形创建 500 × 500 的格网，并生成中心点。尺寸单位跟随模板坐标系。以米为单位时才表示 500 米。边缘网格可以超出模板边界，如需行政区内网格，请另行裁剪。
+
+```json
+{"template_path":"D:\\data\\study_area.shp","cell_width":500,"cell_height":500,"labels":"LABELS","output_name":"grid500"}
+```
+
+按指定坐标系和范围创建 3 行 4 列的网格。
+
+```json
+{"wkid":32650,"origin_coord":[500000,3500000],"corner_coord":[500400,3500300],"number_rows":3,"number_columns":4}
+```
+
+- 模板模式由原生端读取范围和坐标系，不再传坐标或 WKID。显式坐标模式下，`y_axis_coord` 默认为正北方向，可提供另一个坐标对定义旋转方向。
+- 给定范围时每个方向分别指定尺寸或数量，未指定项用 0 表示。省略对角点且无模板时，宽、高、行数和列数必须全部为正。
+- 默认生成面 `POLYGON`，也支持 `POLYLINE`。默认 `NO_LABELS` 仅返回渔网。选择 `LABELS` 时，`outputs[1].path` 为同一地理数据库中以 `_label` 结尾的中心点要素类。
+
+### pro_kernel_density（sa.KernelDensity）
+
+需要 Spatial Analyst。下例使用米制投影的点数据，像元大小为 50 米，搜索半径为 1000 米，每个点权重为 1，结果表示每平方千米的密度。
+
+```json
+{"input_path":"D:\\data\\poi.shp","population_field":"NONE","cell_size":50,"search_radius":1000,"area_unit_scale_factor":"SQUARE_KILOMETERS","out_cell_values":"DENSITIES","method":"PLANAR","output_name":"poi_kd"}
+```
+
+- 支持点、多点和线。可将 `population_field` 替换为数值字段名。`cell_size` 和 `search_radius` 可省略，由 ArcGIS 确定，填写时必须大于零。像元大小使用输入坐标系的地图单位。线要素请先投影并使用 PLANAR。地理坐标的点数据请使用 `GEODESIC`，若需按米指定分辨率，请先投影到合适的米制坐标系。
+- `out_cell_values` 可改为 `EXPECTED_COUNTS`。可选 `barrier_path` 接受与输入同坐标系的线或面。`outputs[0].path` 可直接传给 `pro_describe_raster`。作业验证覆盖栅格元数据，不代表对核密度分析的统计有效性做出判断。
+
+### 可选实算检查
+
+使用 ArcGIS Pro 自带的 Python 运行 tests/arcgis_processing_smoke.py。脚本使用目录中的参数顺序，在临时目录生成 12 个网格和中心点，检查中心点坐标、线渔网、线核密度以及双倍权重的逐像元结果。运行需要 Spatial Analyst，不会打开或保存地图工程。地图绑定需在已连接新版插件的测试工程中另行核对。

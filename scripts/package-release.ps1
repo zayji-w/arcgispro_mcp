@@ -22,10 +22,10 @@ $manifest = Get-Content -LiteralPath (Join-Path $root 'runtime-manifest.json') -
 $files = @($manifest.files) + @(
     '.gitignore', 'LICENSE', 'bridge.config.example.json', 'requirements.lock',
     'docs/INSTALL.md',
-    'scripts/build.ps1', 'scripts/install.ps1', 'scripts/deploy.ps1',
+    'Upgrade.cmd', 'scripts/upgrade.ps1', 'scripts/build.ps1', 'scripts/install.ps1', 'scripts/deploy.ps1',
     'scripts/package-release.ps1', 'scripts/preflight.ps1', 'scripts/pro_installation.ps1',
     'scripts/register_client.py', 'scripts/verify.ps1',
-    'tests/deployment_structure_checks.ps1', 'tests/fixtures/contracts.json',
+    'tests/arcgis_processing_smoke.py', 'tests/deployment_structure_checks.ps1', 'tests/fixtures/contracts.json',
     'tests/Native.CoreChecks/Native.CoreChecks.csproj', 'tests/Native.CoreChecks/Program.cs',
     'tests/StartupChecks/StartupChecks.csproj', 'tests/StartupChecks/Program.cs'
 )

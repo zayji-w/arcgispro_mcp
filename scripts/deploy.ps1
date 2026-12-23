@@ -9,14 +9,20 @@ $addin=Join-Path $documents 'ArcGIS\AddIns\ArcGISPro\{9db0f962-d76c-47bf-9130-f5
 $nativeConfig=Join-Path $env:LOCALAPPDATA 'GIS-Agent\bridge.config.json'
 $config=if($ConfigPath){[IO.Path]::GetFullPath($ConfigPath)}else{$nativeConfig}
 $existing = if (Test-Path -LiteralPath $config -PathType Leaf) {
-    Get-Content -LiteralPath $config -Raw | ConvertFrom-Json
+    Get-Content -LiteralPath $config -Raw -Encoding UTF8 | ConvertFrom-Json
 }
 if ($existing -and -not $existing.runtime_root) { throw 'Existing bridge configuration is missing runtime_root.' }
 if (-not $RuntimeRoot) {
     $RuntimeRoot = if ($existing) { $existing.runtime_root } else { Join-Path (Split-Path -Parent $nativeConfig) 'runtime' }
 }
-$runtime=[IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($RuntimeRoot))
-if ($existing -and $runtime -ine [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($existing.runtime_root))) {
+# Support Windows PowerShell 5.1 for an offline upgrade of an existing installation.
+function Get-RuntimeDirectory([string]$path) {
+ $full=[IO.Path]::GetFullPath($path)
+ if ($full -eq [IO.Path]::GetPathRoot($full)) { throw 'Use a dedicated runtime directory.' }
+ return $full.TrimEnd('\','/')
+}
+$runtime=Get-RuntimeDirectory $RuntimeRoot
+if ($existing -and $runtime -ine (Get-RuntimeDirectory $existing.runtime_root)) {
     throw 'RuntimeRoot differs from the existing configuration. Use its configured directory.'
 }
 if ($Apply -and -not $PythonOnly -and -not $Rollback -and $config -ine $nativeConfig) {

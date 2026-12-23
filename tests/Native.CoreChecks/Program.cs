@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using SafeBridge.Native;
 
 int count=0;
@@ -83,6 +83,49 @@ foreach(var required in new[]{"analysis.Clip","analysis.Buffer","management.Diss
 Reject(()=>catalog.Tool("analysis.NotRegistered"),"CAPABILITY_UNAVAILABLE");
 Reject(()=>new GpCatalog("{\"catalog_version\":1,\"tools\":{}}"),"CAPABILITY_UNAVAILABLE");
 Reject(()=>new GpCatalog("{\"catalog_version\":2,\"tools\":{}}"),"CAPABILITY_UNAVAILABLE");
+var fishnet = catalog.Tool("management.CreateFishnet");
+var density = catalog.Tool("sa.KernelDensity");
+NormalizedGp Grid(object p) => catalog.Normalize(fishnet, JsonSerializer.SerializeToElement(p));
+NormalizedGp Kernel(object p) => catalog.Normalize(density, JsonSerializer.SerializeToElement(p));
+var gridRequest = Grid(new { template_path = mask, number_rows = 3, number_columns = 4, labels = "LABELS" });
+var resolved = GpCatalog.WithTemplateBounds(gridRequest, new RasterBounds(10, 20, 50, 80));
+Check(!gridRequest.Values.ContainsKey("origin_coord"), "Template resolution mutated the replay payload");
+var gridArgs = catalog.BuildArguments(fishnet, resolved, "grid", null);
+Check(gridArgs.Count == 11 && gridArgs[0].Kind == GpValueKind.GeneratedOutput &&
+    (string)gridArgs[1].Value! == "10 20" && (string)gridArgs[2].Value! == "10 80" &&
+    (int)gridArgs[5].Value! == 3 && (int)gridArgs[6].Value! == 4 &&
+    (string)gridArgs[7].Value! == "50 80" && (string)gridArgs[8].Value! == "LABELS" &&
+    gridArgs[9].Kind == GpValueKind.Null && (string)gridArgs[10].Value! == "POLYGON", "Fishnet template arguments");
+var origin = new double[] { 10.5, 20 };
+var fixedGrid = Grid(new { wkid = 32650, origin_coord = origin, cell_width = 100, cell_height = 50,
+    number_rows = 2, number_columns = 4, geometry_type = "POLYLINE" });
+var fixedArgs = catalog.BuildArguments(fishnet, fixedGrid, "lines", null);
+Check((string)fixedArgs[2].Value! == "10.5 21" && fixedArgs[7].Kind == GpValueKind.Null &&
+    (string)fixedArgs[8].Value! == "NO_LABELS" && (string)fixedArgs[10].Value! == "POLYLINE", "Fixed grid arguments");
+Reject(() => GpCatalog.WithTemplateBounds(gridRequest, new RasterBounds(0, 1, 0, 1)), "INVALID_ARGUMENT");
+Reject(() => Grid(new { template_path = roads, wkid = 4326, number_rows = 3, number_columns = 4 }), "INVALID_ARGUMENT");
+Reject(() => Grid(new { template_path = roads, cell_width = 10, number_rows = 3, number_columns = 4 }), "INVALID_ARGUMENT");
+Reject(() => Grid(new { template_path = roads, number_rows = 3 }), "INVALID_ARGUMENT");
+Reject(() => Grid(new { wkid = 4326, origin_coord = new[] {1}, number_columns = 1 }), "INVALID_ARGUMENT");
+Reject(() => Grid(new { wkid = 4326, origin_coord = origin, corner_coord = new[] {1,2}, number_rows = 2, number_columns = 1 }), "INVALID_ARGUMENT");
+Reject(() => Grid(new { wkid = 4326, origin_coord = origin, y_axis_coord = origin, cell_width = 2,
+    cell_height = 3, number_rows = 2, number_columns = 1 }), "INVALID_ARGUMENT");
+var kdArgs = catalog.BuildArguments(density, Kernel(new { input_path = roads }), "density.tif", null);
+Check(density.OutputKind == "raster" && kdArgs.Count == 8 && (string)kdArgs[1].Value! == "NONE" &&
+    (string)kdArgs[2].Value! == "density.tif" && kdArgs[3].Kind == GpValueKind.Null && kdArgs[4].Kind == GpValueKind.Null &&
+    (string)kdArgs[5].Value! == "SQUARE_KILOMETERS" && (string)kdArgs[6].Value! == "DENSITIES" &&
+    (string)kdArgs[7].Value! == "PLANAR", "Kernel density defaults and output slot");
+var weighted = catalog.BuildArguments(density, Kernel(new { input_path = roads, population_field = "人数",
+    cell_size = 10, search_radius = 120, method = "GEODESIC", barrier_path = mask }), "weighted.tif", null);
+Check(weighted.Count == 9 && (string)weighted[1].Value! == "人数" && (double)weighted[3].Value! == 10 &&
+    (double)weighted[4].Value! == 120 && (string)weighted[8].Value! == mask, "Weighted density arguments");
+Reject(() => Kernel(new { input_path = roads, cell_size = 0 }), "INVALID_ARGUMENT");
+Reject(() => Kernel(new { input_path = roads, search_radius = -1 }), "INVALID_ARGUMENT");
+Reject(() => Kernel(new { input_path = roads, method = "bad" }), "INVALID_ARGUMENT");
+Reject(() => Kernel(new { input_path = roads, population_field = "A;B" }), "INVALID_ARGUMENT");
+Reject(() => Kernel(new { input_path = roads, output_name = "../overwrite" }), "INVALID_ARGUMENT");
+Reject(() => Kernel(new { input_path = roads, output_name = "unsafe\n" }), "INVALID_ARGUMENT");
+Reject(() => catalog.Tool("sa.Other"), "CAPABILITY_UNAVAILABLE");
 var clip=catalog.Tool("analysis.Clip");
 Reject(()=>catalog.Normalize(clip,JsonSerializer.SerializeToElement(new{input_path=roads})),"INVALID_ARGUMENT");
 Reject(()=>catalog.Normalize(clip,JsonSerializer.SerializeToElement(new{input_path=roads,clip_path=mask,unexpected=1})),"INVALID_ARGUMENT");

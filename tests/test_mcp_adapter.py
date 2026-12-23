@@ -54,3 +54,22 @@ class AdapterTests(unittest.TestCase):
  def test_native_errors_are_not_swallowed(self):
   with patch.object(self.bridge,'request',side_effect=BridgeError('NO_PROJECT','Open a project')):
    with self.assertRaisesRegex(BridgeError,'NO_PROJECT'):self.tools.pro_add_layer('p','m','D:\\x.shp')
+
+ def test_create_fishnet_wrapper(self):
+  with patch.object(self.bridge,'request',return_value={'job_id':'a'}) as call:
+   result=self.tools.pro_create_fishnet('p','m','grid',template_path=r'D:\points.shp',
+        number_rows=3,number_columns=4,labels='LABELS')
+   self.assertEqual(result['job_id'],'a')
+   op,args=call.call_args.args
+   self.assertEqual((op,args['tool'],args['idempotency_key']),('run_gp','management.CreateFishnet','grid'))
+   self.assertEqual(args['parameters'],dict(template_path=r'D:\points.shp',number_rows=3,number_columns=4,
+       cell_width=0,cell_height=0,labels='LABELS',geometry_type='POLYGON'))
+ def test_kernel_density_wrapper(self):
+  with patch.object(self.bridge,'request',return_value={'job_id':'b'}) as call:
+   self.tools.pro_kernel_density('p','m',r'D:\points.shp','kd',population_field='weight',
+       cell_size=10,search_radius=120,output_name='weighted')
+   op,args=call.call_args.args
+   self.assertEqual((op,args['tool'],args['idempotency_key']),('run_gp','sa.KernelDensity','kd'))
+   self.assertEqual(args['parameters'],dict(input_path=r'D:\points.shp',population_field='weight',
+       cell_size=10,search_radius=120,output_name='weighted',area_unit_scale_factor='SQUARE_KILOMETERS',
+       out_cell_values='DENSITIES',method='PLANAR'))

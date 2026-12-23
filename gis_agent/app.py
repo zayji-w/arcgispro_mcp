@@ -4,7 +4,7 @@ from .client import BridgeClient
 from .registry import StrictMCPServer
 from .tools import session, maps, geoprocessing, jobs, cartography, layout_edit, raster
 
-INSTRUCTIONS = 'Use pro_launch when asked to start Pro. Use bridge_status then pro_map_state. Native SDK tools operate the live project. Vector GP is catalog-driven: call pro_list_gp_tools, then pro_run_gp with the exact catalogued tool name and named parameters (or use a typed wrapper). For imagery use pro_describe_raster, pro_add_raster_layer and the pro_raster_* tools. For thematic maps apply a unique-value or graduated-colors renderer, verify it with pro_get_thematic_renderer, then create and export a layout. Poll pro_job_status for jobs. Full-dataset inputs, new outputs only, no arbitrary code and no project save.'
+INSTRUCTIONS = 'Use pro_launch when asked to start Pro. Use bridge_status then pro_map_state. Native SDK tools operate the live project. GP (including fishnet and kernel density) is catalog-driven: call pro_list_gp_tools, then pro_run_gp with the exact catalogued tool name and named parameters (or use a typed wrapper). For imagery use pro_describe_raster, pro_add_raster_layer and the pro_raster_* tools. For thematic maps apply a unique-value or graduated-colors renderer, verify it with pro_get_thematic_renderer, then create and export a layout. Poll pro_job_status for jobs. Full-dataset inputs, new outputs only, no arbitrary code and no project save.'
 
 
 def create_server(bridge=None):

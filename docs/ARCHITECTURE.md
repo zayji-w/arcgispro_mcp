@@ -18,7 +18,7 @@ MCP 客户端 → server.py → gis_agent/app.py
                  ArcGIS Pro SDK 和任务管理器
 ```
 
-`gis_agent/registry.py` 注册有类型标注的工具并拒绝重复名称。Python `contracts.py` 和原生 `Native/Contracts.cs` 各自校验进程边界上的参数。矢量 GP 由 `gp_catalog.json` 定义工具、参数和输出。新增业务模块需由 `gis_agent/app.py` 显式注册。新增运行文件需列入 `runtime-manifest.json`。
+`gis_agent/registry.py` 注册有类型标注的工具并拒绝重复名称。Python `contracts.py` 和原生 `Native/Contracts.cs` 各自校验进程边界上的参数。GP 由 `gp_catalog.json` 定义工具、参数和输出。新增业务模块需由 `gis_agent/app.py` 显式注册。新增运行文件需列入 `runtime-manifest.json`。
 
 ## 检查
 
@@ -38,7 +38,7 @@ pwsh -File scripts/verify.ps1
 
 ```powershell
 pwsh -File scripts/package-release.ps1 -SourceDirectory "<导出目录>" `
-    -AddinPath "<构建后的 acrgispro_mcp.esriAddinX>" -ReleaseZip "acrgispro_mcp-0.7.5-windows.zip"
+    -AddinPath "<构建后的 acrgispro_mcp.esriAddinX>" -ReleaseZip "arcgispro_mcp-0.7.6-windows.zip"
 ```
 
 只导出源代码时省略 `-AddinPath` 和 `-ReleaseZip`。公开源代码包含运行文件、构建/安装/验证脚本、文档、离线测试和合成协议样例。安装 ZIP 还提供原生插件和 SHA-256 文件清单。

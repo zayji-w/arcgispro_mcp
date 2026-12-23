@@ -75,7 +75,7 @@ internal sealed class RasterOperations(BridgeConfig config, JobManager jobs)
         };
     }
 
-    private static RasterData ReadGrid(string path)
+    internal static RasterData ReadGrid(string path)
     {
         var raster = RasterData.Read(path);
         if (raster.Crs.IsUnknown)
@@ -201,7 +201,7 @@ internal sealed class RasterOperations(BridgeConfig config, JobManager jobs)
         RasterSpec.Aligned(output.Extent.XMin, snap.Extent.XMin, snap.XSize)
         && RasterSpec.Aligned(output.Extent.YMin, snap.Extent.YMin, snap.YSize);
 
-    private static async Task Run(string tool, object?[] values, IEnumerable<KeyValuePair<string, string>> environment,
+    internal static async Task Run(string tool, object?[] values, IEnumerable<KeyValuePair<string, string>> environment,
         CancellationToken ct, Action<string, int?> report)
     {
         ct.ThrowIfCancellationRequested();
@@ -313,12 +313,18 @@ internal sealed class RasterOperations(BridgeConfig config, JobManager jobs)
         ValidateOutput(plan, raster);
         var validation = new { status = "verified", scope = "raster_metadata", index = plan.Index,
             method = plan.Operation is "raster_resample" or "raster_project" ? plan.Method : null };
-        if (!plan.Attach) return new([raster.Summary()], validation, new { status = "not_requested" }, []);
+        return AttachResult(raster, validation, plan.ProjectId, plan.MapId, plan.Name, plan.Attach, ct);
+    }
+
+    internal static JobOutcome AttachResult(RasterData raster, object validation, string projectId,
+        string mapId, string name, bool attach, CancellationToken ct)
+    {
+        if (!attach) return new([raster.Summary()], validation, new { status = "not_requested" }, []);
         ct.ThrowIfCancellationRequested();
         try
         {
-            var map = MapOperations.Resolve(plan.ProjectId, plan.MapId);
-            var (layer, _) = RasterData.AddLayer(map, raster.Path, plan.Name);
+            var map = MapOperations.Resolve(projectId, mapId);
+            var (layer, _) = RasterData.AddLayer(map, raster.Path, name);
             return new([raster.Summary()], validation, new { status = "attached", layer_ids = new[] { layer.URI } }, []);
         }
         catch (BridgeException ex) when (ex.Code is "STALE_CONTEXT" or "NO_PROJECT")

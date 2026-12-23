@@ -13,7 +13,7 @@ internal sealed class BridgeException(string code, string message, object? detai
 
 internal static class Contracts
 {
-    public const string NativeVersion = "0.6.7";
+    public const string NativeVersion = "0.6.8";
     public const int MaxResponseBytes = 4 * 1024 * 1024;
     public static readonly string[] Legacy = ["version", "map_state", "add_demo", "remove_demo", "stop"];
     public static readonly string[] Operations = [..Legacy, "describe_dataset", "read_table", "add_layer", "set_layer_visibility", "zoom_to_layer", "list_gp_tools", "run_gp", "job_status", "cancel_job", "set_simple_renderer", "set_labels", "layer_presentation", "list_layouts", "create_layout", "open_layout", "export_layout", "export_map", "list_layout_elements", "update_layout_elements", "add_layout_text", "place_city_name", "describe_raster", "add_raster_layer", "raster_clip", "raster_project", "raster_resample", "raster_index", "raster_zonal_statistics", "set_unique_value_renderer", "set_graduated_colors_renderer", "get_thematic_renderer"];

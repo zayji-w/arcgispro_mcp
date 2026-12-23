@@ -4,7 +4,7 @@ import unittest
 
 CATALOG=(Path(__file__).parents[1]/'gp_catalog.json')
 REQUIRED_TOOLS={
- 'analysis.Clip','analysis.PairwiseClip','analysis.Buffer','analysis.PairwiseBuffer',
+ 'management.CreateFishnet','sa.KernelDensity','analysis.Clip','analysis.PairwiseClip','analysis.Buffer','analysis.PairwiseBuffer',
  'analysis.MultipleRingBuffer','management.Dissolve','analysis.PairwiseDissolve',
  'analysis.Intersect','analysis.PairwiseIntersect','analysis.Union','analysis.Erase',
  'analysis.PairwiseErase','analysis.Identity','analysis.SymDiff','analysis.SpatialJoin',
@@ -28,7 +28,7 @@ class CatalogTests(unittest.TestCase):
    self.assertTrue(args,name)
    generated=sum(1 for a in args if a.get('generated_output'))
    generated_gdb=sum(1 for a in args if a.get('generated_gdb'))
-   if kind in('feature_class','table'):
+   if kind in('feature_class','table','raster'):
     self.assertEqual(generated,1,name);self.assertEqual(generated_gdb,0,name)
     self.assertIn(tool['output']['name_param'],params)
     self.assertEqual(params[tool['output']['name_param']]['type'],'output_name')
@@ -47,6 +47,8 @@ class CatalogTests(unittest.TestCase):
    self.assertEqual(tool['risk'] in('write_new_output','read_only'),True,name)
  def test_known_argument_orders(self):
   def order(name):return [argument.get('param') for argument in self.tools[name]['arguments']]
+  self.assertEqual(order('management.CreateFishnet'),[None,'origin_coord','y_axis_coord','cell_width','cell_height','number_rows','number_columns','corner_coord','labels',None,'geometry_type'])
+  self.assertEqual(order('sa.KernelDensity'),['input_path','population_field',None,'cell_size','search_radius','area_unit_scale_factor','out_cell_values','method','barrier_path'])
   self.assertEqual(order('analysis.Clip'),['input_path','clip_path',None])
   self.assertEqual(order('analysis.Buffer'),['input_path',None,None,'line_side','line_end_type','dissolve_option','dissolve_field','method'])
   self.assertEqual(order('management.Project'),['input_path',None,None,'transform_method',None,'preserve_shape',None,None])

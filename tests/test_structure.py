@@ -52,7 +52,7 @@ class StructureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Duplicate MCP tool'):
             app.add_tool(lambda: {}, name='pro_version')
         self.assertIs(app.functions['pro_version'], original)
-        self.assertEqual(len(asyncio.run(app.list_tools())), 53)
+        self.assertEqual(len(asyncio.run(app.list_tools())), 55)
 
     def test_bridge_errors_keep_native_code_and_cause(self):
         original = BridgeError('STALE_CONTEXT', 'Project changed')
@@ -81,8 +81,10 @@ class StructureTests(unittest.TestCase):
         result = register.update_client_text(text, 'new-python', names)
         import tomllib
         parsed = tomllib.loads(result)
-        self.assertEqual(len(parsed['mcp_servers']['arcgispro']['enabled_tools']), 53)
+        self.assertEqual(len(parsed['mcp_servers']['arcgispro']['enabled_tools']), 55)
         self.assertIn('pro_read_table', parsed['mcp_servers']['arcgispro']['enabled_tools'])
+        self.assertIn('pro_create_fishnet', parsed['mcp_servers']['arcgispro']['enabled_tools'])
+        self.assertIn('pro_kernel_density', parsed['mcp_servers']['arcgispro']['enabled_tools'])
         self.assertIn('pro_launch', parsed['mcp_servers']['arcgispro']['enabled_tools'])
         self.assertEqual(parsed['mcp_servers']['arcgispro']['args'], ['server.py'])
         self.assertEqual(parsed['mcp_servers']['other']['command'], 'untouched')
